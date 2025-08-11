@@ -706,11 +706,11 @@ func LoadPromptDirFromFS(r api.Registry, fsys fs.FS, dir, namespace string) {
 				partialName := strings.TrimSuffix(filename[1:], ".prompt")
 				source, err := fs.ReadFile(fsys, filePath)
 				if err != nil {
-					slog.Error("Failed to read partial file", "error", err)
+					slog.ErrorContext(context.TODO(), "genkit: Failed to read partial file", "error", err)
 					continue
 				}
 				r.RegisterPartial(partialName, string(source))
-				slog.Debug("Registered Dotprompt partial", "name", partialName, "file", filePath)
+				slog.DebugContext(context.TODO(), "genkit: Registered Dotprompt partial", "name", partialName, "file", filePath)
 			} else {
 				LoadPromptFromFS(r, fsys, dir, filename, namespace)
 			}
@@ -727,17 +727,17 @@ func LoadPromptFromFS(r api.Registry, fsys fs.FS, dir, filename, namespace strin
 	sourceFile := path.Join(dir, filename)
 	source, err := fs.ReadFile(fsys, sourceFile)
 	if err != nil {
-		slog.Error("Failed to read prompt file", "file", sourceFile, "error", err)
+		slog.ErrorContext(context.TODO(), "genkit: Failed to read prompt file", "file", sourceFile, "error", err)
 		return nil
 	}
 
 	p, err := LoadPromptFromSource(r, string(source), name, namespace)
 	if err != nil {
-		slog.Error("Failed to load prompt", "file", sourceFile, "error", err)
+		slog.ErrorContext(context.TODO(), "genkit: Failed to load prompt", "file", sourceFile, "error", err)
 		return nil
 	}
 
-	slog.Debug("Registered Dotprompt", "name", p.Name(), "file", sourceFile)
+	slog.DebugContext(context.TODO(), "genkit: Registered Dotprompt", "name", p.Name(), "file", sourceFile)
 	return p
 }
 

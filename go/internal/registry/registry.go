@@ -17,6 +17,7 @@
 package registry
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -108,7 +109,7 @@ func (r *Registry) RegisterPlugin(name string, p api.Plugin) {
 		panic(fmt.Sprintf("plugin %q is already registered", name))
 	}
 	r.plugins[name] = p
-	slog.Debug("RegisterPlugin", "name", name)
+	slog.DebugContext(context.TODO(), "genkit: RegisterPlugin", "name", name)
 }
 
 // RegisterAction records the action in the registry.
@@ -118,7 +119,7 @@ func (r *Registry) RegisterAction(key string, action api.Action) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.actions[key] = action
-	slog.Debug("RegisterAction", "key", key)
+	slog.DebugContext(context.TODO(), "genkit: RegisterAction", "key", key)
 }
 
 // RegisterSchema records a JSON schema (as a map[string]any) in the registry.
@@ -178,7 +179,7 @@ func (r *Registry) RegisterValue(name string, value any) {
 		panic(fmt.Sprintf("value %q is already registered", name))
 	}
 	r.values[name] = value
-	slog.Debug("RegisterValue", "name", name)
+	slog.DebugContext(context.TODO(), "genkit: RegisterValue", "name", name)
 }
 
 // LookupValue returns the value for the given name.
@@ -235,7 +236,7 @@ func (r *Registry) ResolveAction(key string) api.Action {
 
 	typ, provider, name := api.ParseKey(key)
 	if typ == "" || name == "" {
-		slog.Debug("ResolveAction: failed to parse action key", "key", key)
+		slog.DebugContext(context.TODO(), "genkit: ResolveAction: failed to parse action key", "key", key)
 		return nil
 	}
 
