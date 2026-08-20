@@ -244,6 +244,15 @@ func configsToRefs(configs []Middleware) ([]*MiddlewareRef, error) {
 	return refs, nil
 }
 
+func (r *MiddlewareRef) MarshalJSON() ([]byte, error) {
+	config := r.Config
+	if _, ok := config.(Middleware); ok {
+		config = nil
+	}
+	type wire MiddlewareRef
+	return json.Marshal(&wire{Name: r.Name, Config: config})
+}
+
 // resolveRefs resolves [MiddlewareRef] entries to [Hooks] bundles. If
 // ref.Config is a [Middleware] value, its New method is invoked directly
 // (local fast path). Otherwise the descriptor is looked up in the registry
