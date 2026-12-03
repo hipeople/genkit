@@ -162,6 +162,11 @@ func (g *ModelGenerator) WithConfig(config any) *ModelGenerator {
 			g.err = fmt.Errorf("failed to convert config to openai.ChatCompletionNewParams: %w", err)
 			return g
 		}
+
+		// extra_body sends fields the params have no room for, like OpenRouter's fallback models, as the OpenAI SDKs do
+		if extra, ok := cfg["extra_body"].(map[string]any); ok {
+			openaiConfig.SetExtraFields(extra)
+		}
 	default:
 		g.err = fmt.Errorf("unexpected config type: %T", config)
 		return g

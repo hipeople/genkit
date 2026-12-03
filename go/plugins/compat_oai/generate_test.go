@@ -15,6 +15,7 @@
 package compat_oai
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/firebase/genkit/go/ai"
@@ -129,5 +130,35 @@ func TestWithTools_StrictDoesNotMutateCallerSchema(t *testing.T) {
 	newGen().WithTools([]*ai.ToolDefinition{def})
 	if _, present := original["additionalProperties"]; present {
 		t.Errorf("caller schema was mutated: additionalProperties leaked into original input schema")
+	}
+}
+
+// TestWithConfig_ExtraBody verifies extra_body's fields are sent alongside the known ones.
+func TestWithConfig_ExtraBody(t *testing.T) {
+	g := newGen().WithConfig(map[string]any{
+		"reasoning_effort": "low",
+		"extra_body":       map[string]any{"models": []any{"anthropic/claude-sonnet-5.5"}},
+	})
+	if g.err != nil {
+		t.Fatal(g.err)
+	}
+
+	body, err := json.Marshal(g.request)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var got map[string]any
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["reasoning_effort"] != "low" {
+		t.Errorf("reasoning_effort = %v, want low", got["reasoning_effort"])
+	}
+	if models, _ := got["models"].([]any); len(models) != 1 || models[0] != "anthropic/claude-sonnet-5.5" {
+		t.Errorf("models = %v, want [anthropic/claude-sonnet-5.5]", got["models"])
+	}
+	if _, ok := got["extra_body"]; ok {
+		t.Error("extra_body was sent as a field itself")
 	}
 }
