@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/firebase/genkit/go/core"
+	"github.com/firebase/genkit/go/internal/base"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -33,8 +34,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// Model and tool spans follow the OpenTelemetry GenAI semantic conventions next to genkit's own attributes, so
-// observability backends read their models, token usage and, when captured, their messages.
+// Model and tool spans follow the OpenTelemetry GenAI semantic conventions, so observability backends read their
+// models, token usage and, when captured, their messages.
 
 var (
 	genaiMeter       = otel.Meter("github.com/firebase/genkit/go/ai")
@@ -44,6 +45,9 @@ var (
 		1, 4, 16, 64, 256, 1024, 4096, 16384, 65536, 262144, 1048576, 4194304, 16777216, 67108864))
 
 	captureContent = os.Getenv("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT") == "true"
+
+	// promptNameKey carries the name of the prompt a model call executes, for its span
+	promptNameKey = base.NewContextKey[string]()
 )
 
 // CaptureMessageContent reports whether GenAI spans carry the messages, as OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT
@@ -75,6 +79,9 @@ func genaiTelemetry(name string) ModelMiddleware {
 				semconv.GenAIProviderNameKey.String(provider),
 				semconv.GenAIRequestModel(model),
 			)
+			if prompt := promptNameKey.FromContext(ctx); prompt != "" {
+				span.SetAttributes(semconv.GenAIPromptName(prompt))
+			}
 			if captureContent {
 				system, input := semconvMessages(req.Messages)
 				span.SetAttributes(attribute.String(string(semconv.GenAISystemInstructionsKey), toJSON(system)), attribute.String(string(semconv.GenAIInputMessagesKey), toJSON(input)))
@@ -86,6 +93,7 @@ func genaiTelemetry(name string) ModelMiddleware {
 			attrs := []attribute.KeyValue{genaiDuration.AttrRequestModel(model)}
 			if err != nil {
 				attrs = append(attrs, semconv.ErrorTypeKey.String(errorType(err)))
+				span.SetAttributes(semconv.ErrorTypeKey.String(errorType(err)))
 			}
 			genaiDuration.Record(ctx, time.Since(start).Seconds(), genaiconv.OperationNameChat, genaiconv.ProviderNameAttr(provider), attrs...)
 

@@ -30,6 +30,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -149,11 +150,6 @@ func WriteTelemetryBatch(client TelemetryClient) (shutdown func(context.Context)
 	return TracerProvider().Shutdown
 }
 
-const (
-	attrPrefix   = "genkit"
-	spanTypeAttr = attrPrefix + ":type"
-)
-
 // SpanMetadata contains metadata information for creating properly annotated spans
 type SpanMetadata struct {
 	// Name is the span name
@@ -166,12 +162,11 @@ type SpanMetadata struct {
 	Subtype string
 	// TelemetryLabels are arbitrary key-value pairs set directly as span attributes
 	TelemetryLabels map[string]string
-	// Metadata are genkit-specific metadata with automatic "genkit:metadata:" prefix
+	// Metadata are genkit-specific metadata, of which "flow:name" is recorded as gen_ai.workflow.name
 	Metadata map[string]string
-	// Init is the initialization data supplied to the action, recorded as the
-	// "genkit:init" span attribute when non-nil. It is kept separate from the
-	// span input so tooling can distinguish per-call input from session
-	// initialization data.
+	// Init is the initialization data supplied to the action, kept separate
+	// from the span input so tooling can distinguish per-call input from
+	// session initialization data. It isn't recorded on the span.
 	Init any
 }
 
@@ -230,10 +225,6 @@ func RunInNewSpan[I, O any](
 			attrs = append(attrs, attribute.String(k, v))
 		}
 		opts = append(opts, trace.WithAttributes(attrs...))
-	}
-
-	if metadata.Type != "" {
-		opts = append(opts, trace.WithAttributes(attribute.String(spanTypeAttr, metadata.Type)))
 	}
 
 	ctx, span := Tracer().Start(ctx, metadata.Name, opts...)
@@ -338,47 +329,15 @@ type spanMetadata struct {
 	Metadata        map[string]string // additional custom metadata
 }
 
-// attributes returns some information about the spanMetadata
-// as a slice of OpenTelemetry attributes.
+// attributes are what a span records once it ends. A span inside a flow names the flow by the OpenTelemetry GenAI
+// semantic conventions, so a model call's cost is attributed to its flow. Models, tools and flows tag their own
+// spans with the rest of the conventions.
 func (sm *spanMetadata) attributes() []attribute.KeyValue {
-	kvs := []attribute.KeyValue{
-		attribute.String("genkit:name", sm.Name),
-		attribute.String("genkit:state", string(sm.State)),
-		attribute.String("genkit:input", base.JSONString(sm.Input)),
-		attribute.String("genkit:path", sm.Path),
+	if flow := sm.Metadata["flow:name"]; flow != "" {
+		return []attribute.KeyValue{semconv.GenAIWorkflowName(flow)}
 	}
 
-	if sm.Init != nil {
-		kvs = append(kvs, attribute.String("genkit:init", base.JSONString(sm.Init)))
-	}
-
-	if sm.Output != nil {
-		kvs = append(kvs, attribute.String("genkit:output", base.JSONString(sm.Output)))
-	}
-
-	if sm.Type != "" {
-		kvs = append(kvs, attribute.String("genkit:type", sm.Type))
-	}
-
-	if sm.Subtype != "" {
-		kvs = append(kvs, attribute.String("genkit:metadata:subtype", sm.Subtype))
-	}
-
-	if sm.IsRoot {
-		kvs = append(kvs, attribute.Bool("genkit:isRoot", sm.IsRoot))
-	}
-
-	if sm.IsFailureSource {
-		kvs = append(kvs, attribute.Bool("genkit:isFailureSource", true))
-	}
-
-	if sm.Metadata != nil {
-		for k, v := range sm.Metadata {
-			kvs = append(kvs, attribute.String(attrPrefix+":metadata:"+k, v))
-		}
-	}
-
-	return kvs
+	return nil
 }
 
 // spanMetaKey is for storing spanMetadatas in a context.

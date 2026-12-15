@@ -163,6 +163,8 @@ func (p *prompt) Execute(ctx context.Context, opts ...PromptExecuteOption) (*Mod
 			return nil, fmt.Errorf("Prompt.Execute: error applying options: %w", err)
 		}
 	}
+	ctx = promptNameKey.NewContext(ctx, p.Name())
+
 	// Render() should populate all data from the prompt. Prompt fields should
 	// *not* be referenced in this function as it may have been loaded from
 	// the registry and is missing the options passed in at definition.

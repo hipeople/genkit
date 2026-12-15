@@ -20,6 +20,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/firebase/genkit/go/core"
 	"github.com/firebase/genkit/go/core/tracing"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -42,7 +43,10 @@ func TestGenAITelemetry(t *testing.T) {
 				Usage:        &GenerationUsage{InputTokens: 10, OutputTokens: 5, ThoughtsTokens: 3},
 			}, nil
 		})
-	if _, err := m.Generate(context.Background(), &ModelRequest{Messages: []*Message{NewSystemTextMessage("Be brief."), NewUserTextMessage("Hi")}}, nil); err != nil {
+	flow := core.NewFlow("testFlow", func(ctx context.Context, _ struct{}) (*ModelResponse, error) {
+		return m.Generate(ctx, &ModelRequest{Messages: []*Message{NewSystemTextMessage("Be brief."), NewUserTextMessage("Hi")}}, nil)
+	})
+	if _, err := flow.Run(context.Background(), struct{}{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -68,6 +72,7 @@ func TestGenAITelemetry(t *testing.T) {
 		"gen_ai.operation.name":                "chat",
 		"gen_ai.provider.name":                 "test-plugin",
 		"gen_ai.request.model":                 "test-model",
+		"gen_ai.workflow.name":                 "testFlow",
 		"gen_ai.usage.input_tokens":            "10",
 		"gen_ai.usage.output_tokens":           "5",
 		"gen_ai.usage.reasoning.output_tokens": "3",
@@ -79,6 +84,14 @@ func TestGenAITelemetry(t *testing.T) {
 		if got := chat[key].Emit(); got != want {
 			t.Errorf("chat %s = %q, want %q", key, got, want)
 		}
+	}
+
+	workflow, ok := spans["invoke_workflow testFlow"]
+	if !ok {
+		t.Fatalf("no invoke_workflow span in %v", recorder.Ended())
+	}
+	if got := workflow["gen_ai.operation.name"].Emit(); got != "invoke_workflow" {
+		t.Errorf("workflow gen_ai.operation.name = %q", got)
 	}
 
 	tool, ok := spans["execute_tool lookup"]

@@ -24,6 +24,8 @@ import (
 	"github.com/firebase/genkit/go/core/api"
 	"github.com/firebase/genkit/go/core/tracing"
 	"github.com/firebase/genkit/go/internal/base"
+	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // A Flow is a user-defined Action. A Flow[In, Out, Stream] represents a function from In to Out.
@@ -54,6 +56,7 @@ func NewFlow[In, Out any](name string, fn Func[In, Out]) *Flow[In, Out, struct{}
 			flowName: name,
 		}
 		ctx = flowContextKey.NewContext(ctx, fc)
+		invokeWorkflowSpan(ctx, name)
 		return fn(ctx, input)
 	})}
 }
@@ -65,11 +68,20 @@ func NewStreamingFlow[In, Out, Stream any](name string, fn StreamingFunc[In, Out
 			flowName: name,
 		}
 		ctx = flowContextKey.NewContext(ctx, fc)
+		invokeWorkflowSpan(ctx, name)
 		if cb == nil {
 			cb = func(context.Context, Stream) error { return nil }
 		}
 		return fn(ctx, input, cb)
 	})}
+}
+
+// invokeWorkflowSpan names and tags a flow's span as an invoke_workflow operation by the OpenTelemetry GenAI semantic
+// conventions
+func invokeWorkflowSpan(ctx context.Context, name string) {
+	span := trace.SpanFromContext(ctx)
+	span.SetName("invoke_workflow " + name)
+	span.SetAttributes(semconv.GenAIOperationNameInvokeWorkflow, semconv.GenAIWorkflowName(name))
 }
 
 // DefineFlow creates a Flow that runs fn, and registers it as an action. fn takes an input of type In and returns an output of type Out.
