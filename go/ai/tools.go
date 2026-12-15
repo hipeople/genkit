@@ -437,6 +437,7 @@ func wrapToolFunc[In, Out any](name, description string, fn ToolFunc[In, Out]) (
 	}
 
 	wrappedFn := func(ctx context.Context, input In) (*MultipartToolResponse, error) {
+		span := genaiToolSpan(ctx, name, description, input)
 		toolCtx := &ToolContext{
 			Context:       ctx,
 			Resumed:       resumedCtxKey.FromContext(ctx),
@@ -446,7 +447,9 @@ func wrapToolFunc[In, Out any](name, description string, fn ToolFunc[In, Out]) (
 		if err != nil {
 			return nil, err
 		}
-		return &MultipartToolResponse{Output: output}, nil
+		resp := &MultipartToolResponse{Output: output}
+		endGenAIToolSpan(span, resp)
+		return resp, nil
 	}
 	return metadata, wrappedFn
 }
@@ -460,12 +463,18 @@ func wrapMultipartToolFunc[In any](name, description string, fn MultipartToolFun
 		"tool":        map[string]any{"multipart": true},
 	}
 	wrappedFn := func(ctx context.Context, input In) (*MultipartToolResponse, error) {
+		span := genaiToolSpan(ctx, name, description, input)
 		toolCtx := &ToolContext{
 			Context:       ctx,
 			Resumed:       resumedCtxKey.FromContext(ctx),
 			OriginalInput: origInputCtxKey.FromContext(ctx),
 		}
-		return fn(toolCtx, input)
+		resp, err := fn(toolCtx, input)
+		if err != nil {
+			return nil, err
+		}
+		endGenAIToolSpan(span, resp)
+		return resp, nil
 	}
 	return metadata, wrappedFn
 }

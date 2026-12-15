@@ -457,7 +457,7 @@ func TestGoogleAILive(t *testing.T) {
 			if part.ContentType == "image/png" {
 				foundMediaPart = true
 				if part.Kind != ai.PartMedia {
-					t.Errorf("expecting part to be Media type but got: %q", part.Kind)
+					t.Errorf("expecting part to be Media type but got: %v", part.Kind)
 				}
 				if part.Text == "" {
 					t.Error("empty response")

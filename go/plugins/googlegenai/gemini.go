@@ -649,7 +649,7 @@ func toGeminiPart(p *ai.Part) (*genai.Part, error) {
 		}
 		return fc, nil
 	default:
-		return nil, fmt.Errorf("unknown part in the request: %q", p.Kind)
+		return nil, fmt.Errorf("unknown part in the request: %v", p.Kind)
 	}
 
 	// Restore ThoughtSignature if present in metadata.
