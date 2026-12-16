@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/firebase/genkit/go/ai"
 	"github.com/firebase/genkit/go/internal/base"
@@ -111,10 +112,11 @@ func (g *ModelGenerator) WithMessages(messages []*ai.Message) *ModelGenerator {
 					parts = append(parts, openai.TextContentPart(p.Text))
 				}
 				if p.IsMedia() {
-					part := openai.ImageContentPart(
-						openai.ChatCompletionContentPartImageImageURLParam{
-							URL: p.Text,
-						})
+					part, err := mediaPart(p)
+					if err != nil {
+						g.err = err
+						return g
+					}
 					parts = append(parts, part)
 					continue
 				}
@@ -525,4 +527,41 @@ func anyToJSONString(data any) (string, error) {
 		return "", fmt.Errorf("failed to marshal any to JSON string: data, %#v %w", data, err)
 	}
 	return string(jsonBytes), nil
+}
+
+// mediaPart sends PDFs as files and audio as input audio, which an image_url can't carry.
+func mediaPart(p *ai.Part) (openai.ChatCompletionContentPartUnionParam, error) {
+	mimeType := p.ContentType
+	if mimeType == "" && strings.HasPrefix(p.Text, "data:") {
+		mimeType = strings.TrimPrefix(p.Text, "data:")
+	}
+	mimeType, _, _ = strings.Cut(mimeType, ";")
+
+	switch {
+	case mimeType == "application/pdf":
+		return openai.FileContentPart(openai.ChatCompletionContentPartFileFileParam{
+			FileData: openai.String(p.Text),
+			Filename: openai.String("document.pdf"),
+		}), nil
+	case strings.HasPrefix(mimeType, "audio/"):
+		_, data, ok := strings.Cut(p.Text, ";base64,")
+		if !strings.HasPrefix(p.Text, "data:") || !ok {
+			return openai.ChatCompletionContentPartUnionParam{}, fmt.Errorf("audio must be a base64 data URI, got %.20q", p.Text)
+		}
+
+		format := strings.TrimPrefix(mimeType, "audio/")
+		switch format {
+		case "mpeg", "mpga":
+			format = "mp3"
+		case "x-wav", "wave":
+			format = "wav"
+		}
+
+		return openai.InputAudioContentPart(openai.ChatCompletionContentPartInputAudioInputAudioParam{
+			Data:   data,
+			Format: format,
+		}), nil
+	default:
+		return openai.ImageContentPart(openai.ChatCompletionContentPartImageImageURLParam{URL: p.Text}), nil
+	}
 }

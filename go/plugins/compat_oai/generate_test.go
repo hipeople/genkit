@@ -16,6 +16,7 @@ package compat_oai
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/firebase/genkit/go/ai"
@@ -160,5 +161,38 @@ func TestWithConfig_ExtraBody(t *testing.T) {
 	}
 	if _, ok := got["extra_body"]; ok {
 		t.Error("extra_body was sent as a field itself")
+	}
+}
+
+// TestWithMessages_MediaParts verifies PDFs go as files and audio as input audio, not as image URLs.
+func TestWithMessages_MediaParts(t *testing.T) {
+	g := newGen().WithMessages([]*ai.Message{ai.NewUserMessage(
+		ai.NewMediaPart("", "data:application/pdf;base64,UERG"),
+		ai.NewMediaPart("audio/mpeg", "data:audio/mpeg;base64,TVAz"),
+		ai.NewMediaPart("audio/webm;codecs=opus", "data:audio/webm;base64,V0VCTQ=="),
+		ai.NewMediaPart("image/png", "https://example.com/a.png"),
+	)})
+	if g.err != nil {
+		t.Fatal(g.err)
+	}
+
+	body, err := json.Marshal(g.messages)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []string{
+		`{"file":{"file_data":"data:application/pdf;base64,UERG","filename":"document.pdf"},"type":"file"}`,
+		`{"input_audio":{"data":"TVAz","format":"mp3"},"type":"input_audio"}`,
+		`{"input_audio":{"data":"V0VCTQ==","format":"webm"},"type":"input_audio"}`,
+		`{"image_url":{"url":"https://example.com/a.png"},"type":"image_url"}`,
+	} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("messages %s\nmissing %s", body, want)
+		}
+	}
+
+	if g := newGen().WithMessages([]*ai.Message{ai.NewUserMessage(ai.NewMediaPart("audio/mpeg", "gs://bucket/a.mp3"))}); g.err == nil {
+		t.Error("audio by URL: want an error, since input audio must be inline")
 	}
 }
