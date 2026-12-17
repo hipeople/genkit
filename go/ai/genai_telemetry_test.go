@@ -18,6 +18,7 @@ package ai
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/firebase/genkit/go/core"
@@ -29,10 +30,10 @@ import (
 func TestGenAITelemetry(t *testing.T) {
 	recorder := tracetest.NewSpanRecorder()
 	tracing.TracerProvider().RegisterSpanProcessor(recorder)
-	captureContent = true
+	SetCaptureContent(true)
 	t.Cleanup(func() {
 		tracing.TracerProvider().UnregisterSpanProcessor(recorder)
-		captureContent = false
+		SetCaptureContent(false)
 	})
 
 	m := NewModel("test-plugin/test-model", &ModelOptions{Supports: &ModelSupports{Tools: true, SystemRole: true, Multiturn: true}},
@@ -81,7 +82,7 @@ func TestGenAITelemetry(t *testing.T) {
 		"gen_ai.input.messages":                `[{"parts":[{"content":"Hi","type":"text"}],"role":"user"}]`,
 		"gen_ai.output.messages":               `[{"finish_reason":"tool_call","parts":[{"arguments":{"q":"x"},"id":"call1","name":"lookup","type":"tool_call"}],"role":"assistant"}]`,
 	} {
-		if got := chat[key].Emit(); got != want {
+		if got := emit(chat[key]); got != want {
 			t.Errorf("chat %s = %q, want %q", key, got, want)
 		}
 	}
@@ -102,10 +103,39 @@ func TestGenAITelemetry(t *testing.T) {
 		"gen_ai.operation.name":      "execute_tool",
 		"gen_ai.tool.name":           "lookup",
 		"gen_ai.tool.call.arguments": `{"Q":"x"}`,
-		"gen_ai.tool.call.result":    `"found"`,
+		"gen_ai.tool.call.result":    "found",
 	} {
-		if got := tool[key].Emit(); got != want {
+		if got := emit(tool[key]); got != want {
 			t.Errorf("tool %s = %q, want %q", key, got, want)
 		}
+	}
+}
+
+// emit is a value as text, a structured one as the JSON it was made from
+func emit(v attribute.Value) string {
+	if v.Type() != attribute.MAP && v.Type() != attribute.SLICE {
+		return v.Emit()
+	}
+
+	b, _ := json.Marshal(plain(v))
+	return string(b)
+}
+
+func plain(v attribute.Value) any {
+	switch v.Type() {
+	case attribute.MAP:
+		m := map[string]any{}
+		for _, kv := range v.AsMap() {
+			m[string(kv.Key)] = plain(kv.Value)
+		}
+		return m
+	case attribute.SLICE:
+		s := []any{}
+		for _, element := range v.AsSlice() {
+			s = append(s, plain(element))
+		}
+		return s
+	default:
+		return v.AsInterface()
 	}
 }
