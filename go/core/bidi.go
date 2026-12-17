@@ -23,7 +23,6 @@ import (
 	"iter"
 	"maps"
 	"sync"
-	"time"
 
 	"github.com/firebase/genkit/go/core/api"
 	"github.com/firebase/genkit/go/core/tracing"
@@ -143,7 +142,7 @@ func (b *BidiAction[In, Out, Stream, Init]) Register(r api.Registry) {
 
 // oneShotFn adapts the bidi function into a single streaming call with the
 // given init: the call's input becomes the only chunk on the input stream and
-// outgoing chunks are forwarded to cb. The call's span and metrics come from
+// outgoing chunks are forwarded to cb. The call's span comes from
 // the unary path (runWithTelemetry), so unlike startBidi the connection runs
 // the function bare. Init is validated inside the call so that validation
 // failures are recorded on the action's trace span, like input validation
@@ -191,8 +190,8 @@ func (b *BidiAction[In, Out, Stream, Init]) oneShotFn(init Init) StreamingFunc[I
 	}
 }
 
-// spanInitValue returns the value to record as the span's genkit:init
-// attribute, or nil when Init is the no-init sentinel.
+// spanInitValue returns the span's init value, or nil when Init is the
+// no-init sentinel.
 func (b *BidiAction[In, Out, Stream, Init]) spanInitValue(init Init) any {
 	if isUnitType[Init]() {
 		return nil
@@ -351,22 +350,20 @@ func (b *BidiAction[In, Out, Stream, Init]) validateInit(init Init) error {
 
 // startBidi launches the bidi function in a goroutine with the given initial
 // configuration and returns a live connection for sending/receiving chunks.
-// The session gets its own span (open for the connection's lifetime) and
-// metrics, unlike the one-shot path, which gets both from runWithTelemetry.
-// spanInit, when non-nil, is recorded as the span's genkit:init attribute.
+// The session gets its own span (open for the connection's lifetime), unlike
+// the one-shot path, which gets it from runWithTelemetry. spanInit, when
+// non-nil, is the span's init value.
 func (b *BidiAction[In, Out, Stream, Init]) startBidi(ctx context.Context, init Init, spanInit any) *BidiConnection[In, Out, Stream] {
 	conn := newBidiConnection[In, Out, Stream](ctx)
 
-	// Init is recorded as its own span attribute (genkit:init), not as the
-	// span input: the input slot describes per-call input, which a bidi
-	// session receives incrementally over the connection.
+	// Init is the span's init value, not its input: the input slot describes
+	// per-call input, which a bidi session receives incrementally over the
+	// connection.
 	spanMetadata := b.spanMetadata(ctx, spanInit)
 
 	go conn.run(b.desc.Name, func(ctx context.Context) (Out, error) {
 		return tracing.RunInNewSpan(ctx, spanMetadata, nil,
 			func(ctx context.Context, _ any) (out Out, err error) {
-				start := time.Now()
-				defer func() { recordActionMetrics(ctx, b.desc.Name, start, err) }()
 				out, err = callBidiFn(ctx, b.desc.Name, b.bidiFn, init, conn.inputCh, conn.streamCh)
 				if err != nil {
 					return out, err
@@ -488,7 +485,7 @@ func (c *BidiConnection[In, Out, Stream]) run(name string, fn func(context.Conte
 					c.err = NewError(INTERNAL, "bidi action %q closed its output channel; the framework owns closing it", name)
 				} else {
 					// A panic escaped fn's own wrapping (span, schema
-					// resolution, metrics); report it as what it is rather
+					// resolution); report it as what it is rather
 					// than misattributing it to the channel close.
 					c.err = NewError(INTERNAL, "panic in bidi session %q: %v", name, r)
 				}

@@ -20,13 +20,11 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
-	"time"
 
 	"github.com/firebase/genkit/go/core/api"
 	"github.com/firebase/genkit/go/core/logger"
 	"github.com/firebase/genkit/go/core/tracing"
 	"github.com/firebase/genkit/go/internal/base"
-	"github.com/firebase/genkit/go/internal/metrics"
 )
 
 // Func is an alias for non-streaming functions with input of type In and output of type Out.
@@ -234,8 +232,8 @@ func (a *Action[In, Out, Stream]) Run(ctx context.Context, input In, cb StreamCa
 
 // runWithTelemetry executes fn in a new trace span and returns telemetry
 // info. fn is a parameter (rather than always a.fn) so that BidiAction can
-// inject a per-call one-shot adapter; spanInit, when non-nil, is recorded as
-// the span's genkit:init attribute.
+// inject a per-call one-shot adapter; spanInit, when non-nil, is the span's
+// init value.
 func (a *Action[In, Out, Stream]) runWithTelemetry(ctx context.Context, input In, cb StreamCallback[Stream], fn StreamingFunc[In, Out, Stream], spanInit any) (output api.ActionRunResult[Out], err error) {
 	logger.FromContext(ctx).Debug("Action.Run", "name", a.Name())
 	defer func() {
@@ -251,9 +249,6 @@ func (a *Action[In, Out, Stream]) runWithTelemetry(ctx context.Context, input In
 			traceInfo := tracing.SpanTraceInfo(ctx)
 			traceID = traceInfo.TraceID
 			spanID = traceInfo.SpanID
-
-			start := time.Now()
-			defer func() { recordActionMetrics(ctx, a.desc.Name, start, err) }()
 
 			var inputSchema map[string]any
 			inputSchema, err = ResolveSchema(a.registry, a.desc.InputSchema)
@@ -287,8 +282,8 @@ func (a *Action[In, Out, Stream]) runWithTelemetry(ctx context.Context, input In
 }
 
 // spanMetadata builds the trace span metadata for one run of this action,
-// injecting the flow name when ctx carries one. spanInit, when non-nil, is
-// recorded as the span's genkit:init attribute. IsRoot is determined later by
+// injecting the flow name when ctx carries one. spanInit, when non-nil, is the
+// span's init value. IsRoot is determined later by
 // the tracing package from parent span presence.
 func (a *Action[In, Out, Stream]) spanMetadata(ctx context.Context, spanInit any) *tracing.SpanMetadata {
 	sm := &tracing.SpanMetadata{
@@ -302,16 +297,6 @@ func (a *Action[In, Out, Stream]) spanMetadata(ctx context.Context, spanInit any
 		sm.Metadata["flow:name"] = flowName
 	}
 	return sm
-}
-
-// recordActionMetrics writes the success/failure metric for one action run.
-func recordActionMetrics(ctx context.Context, name string, start time.Time, err error) {
-	latency := time.Since(start)
-	if err != nil {
-		metrics.WriteActionFailure(ctx, name, latency, err)
-	} else {
-		metrics.WriteActionSuccess(ctx, name, latency)
-	}
 }
 
 // resolveOutputSchema resolves the action's OutputSchema $refs through the

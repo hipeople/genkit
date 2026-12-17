@@ -357,9 +357,8 @@ func TestAgent_RootSpanCarriesSessionID(t *testing.T) {
 		t.Errorf("root span %q: %s = %q, want %q", agentName, attrKey, got, out.SessionID)
 	}
 
-	// The per-turn spans are named "runTurn-N" (1-indexed) with type flowStep
-	// and no subtype, matching JS's run(); the session ID lives on the root
-	// span only.
+	// The per-turn spans are named "runTurn-N" (1-indexed), matching JS's
+	// run(); the session ID lives on the root span only.
 	for _, turn := range []string{"runTurn-1", "runTurn-2"} {
 		span := spans.byName(turn)
 		if span == nil {
@@ -367,12 +366,6 @@ func TestAgent_RootSpanCarriesSessionID(t *testing.T) {
 		}
 		if v, ok := spanAttr(span, attrKey); ok {
 			t.Errorf("turn span %q: unexpected attribute %q = %q (want it on the root span only)", turn, attrKey, v)
-		}
-		if v, _ := spanAttr(span, "genkit:type"); v != "flowStep" {
-			t.Errorf("turn span %q: genkit:type = %q, want %q", turn, v, "flowStep")
-		}
-		if v, ok := spanAttr(span, "genkit:metadata:subtype"); ok {
-			t.Errorf("turn span %q: unexpected genkit:metadata:subtype = %q (JS's run() sets no subtype)", turn, v)
 		}
 	}
 }
@@ -1475,143 +1468,6 @@ func turnSpanState(t *testing.T, span sdktrace.ReadOnlySpan) *SessionState[testS
 	return out.State
 }
 
-// TestAgent_TurnSpanOutput verifies each turn span's output is the committed
-// session state at turn end, wrapped as {state: ...}. The agent is
-// client-managed (no store), so no turn-end snapshot is written and the
-// per-turn snapshot-ID attribute is absent.
-func TestAgent_TurnSpanOutput(t *testing.T) {
-	ctx := context.Background()
-	reg := newTestRegistry(t)
-	spans := collectSpans(t)
-
-	af := DefineCustomAgent(reg, "turnOutputFlow",
-		func(ctx context.Context, resp Responder, sess *SessionRunner[testState]) (*AgentResult, error) {
-			return nil, sess.Run(ctx, func(ctx context.Context, input *AgentInput) (*TurnResult, error) {
-				sess.UpdateCustom(func(s testState) testState {
-					s.Counter++
-					return s
-				})
-				resp.SendModelChunk(&ai.ModelResponseChunk{
-					Content: []*ai.Part{ai.NewTextPart("reply")},
-				})
-				resp.SendArtifact(&Artifact{
-					Name:  "out.txt",
-					Parts: []*ai.Part{ai.NewTextPart("content")},
-				})
-				sess.AddMessages(ai.NewModelTextMessage("reply"))
-				return nil, nil
-			})
-		},
-	)
-
-	conn, err := af.Connect(ctx)
-	if err != nil {
-		t.Fatalf("Connect failed: %v", err)
-	}
-
-	// Two turns.
-	for turn := range 2 {
-		sendTurn(t, conn, fmt.Sprintf("turn %d", turn))
-	}
-
-	conn.Close()
-	out, err := conn.Output()
-	if err != nil {
-		t.Fatalf("Output failed: %v", err)
-	}
-
-	// Each turn span's output carries the cumulative state through that turn:
-	// the running counter and one user message plus one reply per turn.
-	for turn := range 2 {
-		name := fmt.Sprintf("runTurn-%d", turn+1)
-		span := spans.byName(name)
-		if span == nil {
-			t.Fatalf("missing span %q", name)
-		}
-		state := turnSpanState(t, span)
-		if state.SessionID != out.SessionID {
-			t.Errorf("%s: state.sessionId = %q, want %q", name, state.SessionID, out.SessionID)
-		}
-		if want := turn + 1; state.Custom.Counter != want {
-			t.Errorf("%s: state.custom.counter = %d, want %d", name, state.Custom.Counter, want)
-		}
-		if got, want := len(state.Messages), 2*(turn+1); got != want {
-			t.Errorf("%s: len(state.messages) = %d, want %d", name, got, want)
-		}
-		// An artifact added during the turn rides the committed state too.
-		if got := len(state.Artifacts); got != 1 {
-			t.Errorf("%s: len(state.artifacts) = %d, want 1", name, got)
-		}
-		// Client-managed: no snapshot, so no snapshot-ID attribute.
-		if v, ok := spanAttr(span, snapshotIDSpanAttrKey); ok {
-			t.Errorf("%s: unexpected %s = %q (client-managed writes no snapshot)", name, snapshotIDSpanAttrKey, v)
-		}
-	}
-}
-
-// TestAgent_TurnSpanOutput_WithSnapshots verifies that for a server-managed
-// agent the turn span both carries the persisted snapshot's ID under
-// genkit:metadata:agent:snapshotId and records the committed state as its
-// {state: ...} output, agreeing with the snapshot the ID points to.
-func TestAgent_TurnSpanOutput_WithSnapshots(t *testing.T) {
-	ctx := context.Background()
-	reg := newTestRegistry(t)
-	store := newTestInMemStore[testState]()
-	spans := collectSpans(t)
-
-	af := defineCounterAgent(reg, "turnOutputSnapshotFlow", WithSessionStore(store))
-
-	conn, err := af.Connect(ctx)
-	if err != nil {
-		t.Fatalf("Connect failed: %v", err)
-	}
-
-	sendText(t, conn, "hello")
-	te := nextTurnEnd(t, conn)
-	if te.SnapshotID == "" {
-		t.Fatal("expected a snapshot ID on the turn-end chunk")
-	}
-	conn.Close()
-	if _, err := conn.Output(); err != nil {
-		t.Fatalf("Output failed: %v", err)
-	}
-
-	span := spans.byName("runTurn-1")
-	if span == nil {
-		t.Fatal("missing span runTurn-1")
-	}
-
-	// The turn span is tagged with the turn-end snapshot's ID.
-	got, ok := spanAttr(span, snapshotIDSpanAttrKey)
-	if !ok {
-		t.Fatalf("turn span: missing %s", snapshotIDSpanAttrKey)
-	}
-	if got != te.SnapshotID {
-		t.Errorf("turn span %s = %q, want %q (the turn-end snapshot)", snapshotIDSpanAttrKey, got, te.SnapshotID)
-	}
-
-	// Its output is the committed state, matching the persisted snapshot.
-	state := turnSpanState(t, span)
-	if state.Custom.Counter != 1 {
-		t.Errorf("turn span state.custom.counter = %d, want 1", state.Custom.Counter)
-	}
-	snap, err := store.GetSnapshot(ctx, te.SnapshotID)
-	if err != nil {
-		t.Fatalf("GetSnapshot: %v", err)
-	}
-	if state.SessionID != snap.SessionID {
-		t.Errorf("turn span state.sessionId = %q, want %q (snapshot's session)", state.SessionID, snap.SessionID)
-	}
-	if got, want := state.Custom.Counter, snap.State.Custom.Counter; got != want {
-		t.Errorf("turn span state.custom.counter = %d, want %d (snapshot's counter)", got, want)
-	}
-}
-
-// TestAgent_CustomPatchWholeDocumentReplace verifies the server emits the first
-// custom-state mutation of a turn as a whole-document replace: a single RFC 6902
-// replace at the root pointer, which re-bases a client that may not share the
-// server's baseline. The client-side effect of this re-basing across turns is
-// covered by TestAgentConnection_Custom_TracksStreamedPatches.
 func TestAgent_CustomPatchWholeDocumentReplace(t *testing.T) {
 	ctx := context.Background()
 	reg := newTestRegistry(t)

@@ -178,6 +178,7 @@ func NewModel(name string, opts *ModelOptions, fn ModelFunc) Model {
 	}
 
 	mws := []ModelMiddleware{
+		genaiTelemetry(name),
 		simulateSystemPrompt(opts, nil),
 		augmentWithContext(opts, nil),
 		validateSupport(name, opts),

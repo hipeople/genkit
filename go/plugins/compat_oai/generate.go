@@ -26,6 +26,8 @@ import (
 	"github.com/openai/openai-go"
 	"github.com/openai/openai-go/packages/param"
 	"github.com/openai/openai-go/shared"
+	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // ModelGenerator handles OpenAI generation requests
@@ -346,6 +348,9 @@ func (g *ModelGenerator) generateStream(ctx context.Context, handleChunk func(co
 		return nil, fmt.Errorf("stream error: %w", err)
 	}
 
+	// the model that answered, which a router like OpenRouter may pick in place of the requested one
+	trace.SpanFromContext(ctx).SetAttributes(semconv.GenAIResponseModel(acc.Model), semconv.GenAIResponseID(acc.ID))
+
 	// Convert accumulated ChatCompletion to ai.ModelResponse
 	return convertChatCompletionToModelResponse(&acc.ChatCompletion)
 }
@@ -462,6 +467,9 @@ func (g *ModelGenerator) generateComplete(ctx context.Context, req *ai.ModelRequ
 	if err != nil {
 		return nil, fmt.Errorf("failed to create completion: %w", err)
 	}
+
+	// the model that answered, which a router like OpenRouter may pick in place of the requested one
+	trace.SpanFromContext(ctx).SetAttributes(semconv.GenAIResponseModel(completion.Model), semconv.GenAIResponseID(completion.ID))
 
 	resp, err := convertChatCompletionToModelResponse(completion)
 	if err != nil {

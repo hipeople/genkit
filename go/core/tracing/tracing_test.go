@@ -20,7 +20,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strconv"
 	"testing"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -29,132 +28,24 @@ import (
 // TODO: add tests that compare tracing data saved to disk with goldens.
 
 func TestSpanMetadata(t *testing.T) {
-	const (
-		testInput  = 17
-		testOutput = 18
-	)
 	sm := &spanMetadata{
 		Name:     "name",
 		State:    spanStateSuccess,
 		Path:     "parent/name",
-		Input:    testInput,
-		Output:   testOutput,
-		Metadata: map[string]string{"key": "value"},
+		Input:    17,
+		Output:   18,
+		Metadata: map[string]string{"key": "value", "flow:name": "chatFlow"},
 	}
 
 	got := sm.attributes()
-	want := []attribute.KeyValue{
-		attribute.String("genkit:name", "name"),
-		attribute.String("genkit:state", "success"),
-		attribute.String("genkit:input", strconv.Itoa(testInput)),
-		attribute.String("genkit:path", "parent/name"),
-		attribute.String("genkit:output", strconv.Itoa(testOutput)),
-		attribute.String("genkit:metadata:key", "value"),
-	}
+	want := []attribute.KeyValue{attribute.String("gen_ai.workflow.name", "chatFlow")}
 	if !slices.Equal(got, want) {
 		t.Errorf("\ngot  %v\nwant %v", got, want)
 	}
-}
 
-func TestSpanMetadataInit(t *testing.T) {
-	sm := &spanMetadata{
-		Name:  "name",
-		State: spanStateSuccess,
-		Path:  "parent/name",
-		Input: "in",
-		Init:  map[string]string{"prefix": "PFX:"},
-	}
-
-	got := sm.attributes()
-	want := []attribute.KeyValue{
-		attribute.String("genkit:name", "name"),
-		attribute.String("genkit:state", "success"),
-		attribute.String("genkit:input", `"in"`),
-		attribute.String("genkit:path", "parent/name"),
-		attribute.String("genkit:init", `{"prefix":"PFX:"}`),
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("\ngot  %v\nwant %v", got, want)
-	}
-}
-
-func TestSpanMetadataWithTypeAndSubtype(t *testing.T) {
-	const (
-		testInput  = "test input"
-		testOutput = "test output"
-	)
-	sm := &spanMetadata{
-		Name:    "myTool",
-		State:   spanStateSuccess,
-		Path:    "/{chatFlow,t:flow}/{myTool,t:action}",
-		Type:    "action",
-		Subtype: "tool",
-		Input:   testInput,
-		Output:  testOutput,
-		IsRoot:  false,
-		Metadata: map[string]string{
-			"customKey":     "customValue",
-			"additionalKey": "additionalValue",
-		},
-	}
-
-	got := sm.attributes()
-
-	// Expected attributes
-	expectedAttrs := map[string]string{
-		"genkit:name":                   "myTool",
-		"genkit:state":                  "success",
-		"genkit:input":                  `"test input"`,
-		"genkit:path":                   "/{chatFlow,t:flow}/{myTool,t:action}",
-		"genkit:output":                 `"test output"`,
-		"genkit:type":                   "action",
-		"genkit:metadata:subtype":       "tool",
-		"genkit:metadata:customKey":     "customValue",
-		"genkit:metadata:additionalKey": "additionalValue",
-	}
-
-	// Check that we have exactly the expected number of attributes
-	if len(got) != len(expectedAttrs) {
-		t.Errorf("Expected %d attributes, got %d", len(expectedAttrs), len(got))
-	}
-
-	// Check that all expected attributes are present with correct values
-	gotMap := make(map[string]string)
-	for _, attr := range got {
-		gotMap[string(attr.Key)] = attr.Value.AsString()
-	}
-
-	for key, expectedValue := range expectedAttrs {
-		if gotValue, exists := gotMap[key]; !exists {
-			t.Errorf("Missing expected attribute: %s", key)
-		} else if gotValue != expectedValue {
-			t.Errorf("Attribute %s: got %q, want %q", key, gotValue, expectedValue)
-		}
-	}
-}
-
-func TestSpanMetadataWithRootSpan(t *testing.T) {
-	sm := &spanMetadata{
-		Name:    "chatFlow",
-		State:   spanStateSuccess,
-		Path:    "/{chatFlow,t:flow}",
-		Type:    "flow",
-		Subtype: "flow",
-		IsRoot:  true,
-	}
-
-	got := sm.attributes()
-
-	// Check that genkit:isRoot is included for root spans
-	hasIsRoot := false
-	for _, attr := range got {
-		if string(attr.Key) == "genkit:isRoot" && attr.Value.AsBool() {
-			hasIsRoot = true
-			break
-		}
-	}
-	if !hasIsRoot {
-		t.Error("Expected genkit:isRoot attribute for root span")
+	sm.Metadata = nil
+	if got := sm.attributes(); len(got) != 0 {
+		t.Errorf("a span outside a flow got %v", got)
 	}
 }
 
