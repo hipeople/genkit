@@ -17,11 +17,14 @@
 package ai
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
+	"maps"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/firebase/genkit/go/core"
@@ -44,16 +47,22 @@ var (
 	genaiTokens, _ = genaiconv.NewClientTokenUsage(genaiMeter, metric.WithExplicitBucketBoundaries(
 		1, 4, 16, 64, 256, 1024, 4096, 16384, 65536, 262144, 1048576, 4194304, 16777216, 67108864))
 
-	captureContent = os.Getenv("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT") == "true"
+	captureContent atomic.Bool
 
 	// promptNameKey carries the name of the prompt a model call executes, for its span
 	promptNameKey = base.NewContextKey[string]()
 )
 
-// CaptureMessageContent reports whether GenAI spans carry the messages, as OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT
-// asks. They're off by default as messages often hold personal data.
-func CaptureMessageContent() bool {
-	return captureContent
+// SetCaptureContent sets whether GenAI spans carry their content: a model call's system instructions, input and output
+// messages, and a tool call's arguments and result. It's off by default, as content often holds personal data and the
+// conventions make capturing it opt-in.
+func SetCaptureContent(on bool) {
+	captureContent.Store(on)
+}
+
+// CaptureContent reports whether GenAI spans carry their content, see [SetCaptureContent].
+func CaptureContent() bool {
+	return captureContent.Load()
 }
 
 // providerAndModel splits a model's name into its plugin, the provider it's called through, and the provider's model
@@ -82,9 +91,12 @@ func genaiTelemetry(name string) ModelMiddleware {
 			if prompt := promptNameKey.FromContext(ctx); prompt != "" {
 				span.SetAttributes(semconv.GenAIPromptName(prompt))
 			}
-			if captureContent {
+			if CaptureContent() {
 				system, input := semconvMessages(req.Messages)
-				span.SetAttributes(attribute.String(string(semconv.GenAISystemInstructionsKey), toJSON(system)), attribute.String(string(semconv.GenAIInputMessagesKey), toJSON(input)))
+				span.SetAttributes(
+					attribute.KeyValue{Key: semconv.GenAISystemInstructionsKey, Value: ContentValue(system)},
+					attribute.KeyValue{Key: semconv.GenAIInputMessagesKey, Value: ContentValue(input)},
+				)
 			}
 
 			start := time.Now()
@@ -115,10 +127,10 @@ func genaiTelemetry(name string) ModelMiddleware {
 
 			reason := finishReason(resp)
 			span.SetAttributes(semconv.GenAIResponseFinishReasons(reason))
-			if captureContent && resp.Message != nil {
+			if CaptureContent() && resp.Message != nil {
 				output := semconvMessage(resp.Message)
 				output["finish_reason"] = reason
-				span.SetAttributes(attribute.String(string(semconv.GenAIOutputMessagesKey), toJSON([]map[string]any{output})))
+				span.SetAttributes(attribute.KeyValue{Key: semconv.GenAIOutputMessagesKey, Value: ContentValue([]map[string]any{output})})
 			}
 
 			return resp, nil
@@ -136,8 +148,8 @@ func genaiToolSpan(ctx context.Context, name, description string, input any) tra
 		semconv.GenAIToolDescription(description),
 		semconv.GenAIToolTypeKey.String("function"),
 	)
-	if captureContent {
-		span.SetAttributes(attribute.String(string(semconv.GenAIToolCallArgumentsKey), toJSON(input)))
+	if CaptureContent() {
+		span.SetAttributes(attribute.KeyValue{Key: semconv.GenAIToolCallArgumentsKey, Value: ContentValue(input)})
 	}
 
 	return span
@@ -145,8 +157,8 @@ func genaiToolSpan(ctx context.Context, name, description string, input any) tra
 
 // endGenAIToolSpan tags a tool's span with its result when messages are captured
 func endGenAIToolSpan(span trace.Span, resp *MultipartToolResponse) {
-	if captureContent && resp != nil {
-		span.SetAttributes(attribute.String(string(semconv.GenAIToolCallResultKey), toJSON(resp.Output)))
+	if CaptureContent() && resp != nil {
+		span.SetAttributes(attribute.KeyValue{Key: semconv.GenAIToolCallResultKey, Value: ContentValue(resp.Output)})
 	}
 }
 
@@ -231,11 +243,52 @@ func semconvParts(content []*Part) []map[string]any {
 	return parts
 }
 
-func toJSON(v any) string {
+// ContentValue is v as the structured value the conventions record content as, maps and arrays rather than a JSON
+// string, by way of v's JSON. A map leaves out its null properties.
+func ContentValue(v any) attribute.Value {
 	b, err := json.Marshal(v)
 	if err != nil {
-		return ""
+		return attribute.Value{}
 	}
 
-	return string(b)
+	decoder := json.NewDecoder(bytes.NewReader(b))
+	decoder.UseNumber()
+
+	var decoded any
+	if err := decoder.Decode(&decoded); err != nil {
+		return attribute.Value{}
+	}
+
+	return jsonValue(decoded)
+}
+
+func jsonValue(v any) attribute.Value {
+	switch v := v.(type) {
+	case map[string]any:
+		kvs := make([]attribute.KeyValue, 0, len(v))
+		for _, key := range slices.Sorted(maps.Keys(v)) {
+			if v[key] != nil {
+				kvs = append(kvs, attribute.KeyValue{Key: attribute.Key(key), Value: jsonValue(v[key])})
+			}
+		}
+		return attribute.MapValue(kvs...)
+	case []any:
+		values := make([]attribute.Value, 0, len(v))
+		for _, element := range v {
+			values = append(values, jsonValue(element))
+		}
+		return attribute.SliceValue(values...)
+	case string:
+		return attribute.StringValue(v)
+	case bool:
+		return attribute.BoolValue(v)
+	case json.Number:
+		if i, err := v.Int64(); err == nil {
+			return attribute.Int64Value(i)
+		}
+		f, _ := v.Float64()
+		return attribute.Float64Value(f)
+	default:
+		return attribute.Value{}
+	}
 }
