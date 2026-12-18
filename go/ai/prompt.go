@@ -783,6 +783,9 @@ func LoadPromptFromSource(r api.Registry, source, name, namespace string) (Promp
 	}
 	promptOptMetadata["prompt"] = promptMetadata
 	promptOptMetadata["type"] = api.ActionTypeExecutablePrompt
+	if m, ok := metadata.Raw["metadata"].(map[string]any); ok {
+		promptOptMetadata["metadata"] = maps.Clone(m)
+	}
 
 	opts := &promptOptions{
 		commonGenOptions: commonGenOptions{

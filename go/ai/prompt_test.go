@@ -1381,6 +1381,30 @@ Formal greeting
 		}
 	})
 
+	t.Run("prompt with metadata", func(t *testing.T) {
+		reg := registry.New()
+
+		source := `---
+model: test/chat
+metadata:
+  owner: team
+  retry:
+    model: test/other
+---
+Hello
+`
+		prompt, err := LoadPromptFromSource(reg, source, "withMetadata", "")
+		if err != nil {
+			t.Fatalf("LoadPromptFromSource failed: %v", err)
+		}
+
+		got := prompt.(api.Action).Desc().Metadata["metadata"]
+		want := map[string]any{"owner": "team", "retry": map[string]any{"model": "test/other"}}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("metadata mismatch (-want +got):\n%s", diff)
+		}
+	})
+
 	t.Run("prompt without namespace", func(t *testing.T) {
 		reg := registry.New()
 
