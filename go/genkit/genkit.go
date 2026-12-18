@@ -1081,6 +1081,18 @@ func LookupPrompt(g *Genkit, name string) ai.Prompt {
 	return ai.LookupPrompt(g.reg, name)
 }
 
+// ListPrompts returns a slice of all [ai.Prompt] instances that are registered
+// with the Genkit instance `g`.
+func ListPrompts(g *Genkit) []ai.Prompt {
+	prompts := []ai.Prompt{}
+	for _, act := range listActions(g) {
+		if act.Type == api.ActionTypeExecutablePrompt {
+			prompts = append(prompts, LookupPrompt(g, act.Name))
+		}
+	}
+	return prompts
+}
+
 // DefineSchema defines a named JSON schema and registers it in the registry.
 //
 // Registered schemas can be referenced by name in prompts (both `.prompt` files

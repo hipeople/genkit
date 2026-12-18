@@ -18,9 +18,11 @@ package genkit
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"testing/fstest"
 
+	"github.com/firebase/genkit/go/ai"
 	"github.com/firebase/genkit/go/core"
 )
 
@@ -182,5 +184,20 @@ input:
 				t.Fatalf("Expected prompt %q to be loaded", tt.promptName)
 			}
 		})
+	}
+}
+
+func TestListPrompts(t *testing.T) {
+	g := Init(context.Background())
+	DefinePrompt(g, "a", ai.WithPrompt("hi"))
+	DefinePrompt(g, "b", ai.WithPrompt("hi"))
+	DefineFlow(g, "f", func(ctx context.Context, in string) (string, error) { return in, nil })
+
+	var got []string
+	for _, p := range ListPrompts(g) {
+		got = append(got, p.Name())
+	}
+	if want := []string{"a", "b"}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }
