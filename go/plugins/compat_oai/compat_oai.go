@@ -75,6 +75,10 @@ type OpenAICompatible struct {
 	// This should be used if you are running through a proxy or
 	// using a non-official endpoint
 	BaseURL string
+
+	// Supports declares the capabilities of models resolved by name rather than
+	// defined with DefineModel. Defaults to Multimodal.
+	Supports *ai.ModelSupports
 }
 
 // Init implements genkit.Plugin.
@@ -231,11 +235,15 @@ func (o *OpenAICompatible) ListActions(ctx context.Context) []api.ActionDesc {
 func (o *OpenAICompatible) ResolveAction(atype api.ActionType, name string) api.Action {
 	switch atype {
 	case api.ActionTypeModel:
+		supports := o.Supports
+		if supports == nil {
+			supports = &Multimodal
+		}
 		if model := o.DefineModel(o.Provider, name, ai.ModelOptions{
 			Label:    fmt.Sprintf("%s - %s", o.Provider, name),
 			Stage:    ai.ModelStageStable,
 			Versions: []string{},
-			Supports: &Multimodal,
+			Supports: supports,
 		}); model != nil {
 			return model.(api.Action)
 		}
